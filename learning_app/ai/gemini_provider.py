@@ -7,13 +7,16 @@ from google.genai import types
 
 from learning_app.ai.base import AIProvider
 from learning_app.ai.prompts import (
+    build_course_import_prompt,
     build_grading_prompt,
     build_material_analysis_prompt,
     build_task_generation_prompt,
 )
 from learning_app.ai.retry import call_with_transient_retry
 from learning_app.domain import (
+    CourseImportPlan,
     GradingResult,
+    ImportedSection,
     KnowledgeProfile,
     MaterialAnalysis,
     TaskBatch,
@@ -28,6 +31,21 @@ class GeminiProvider(AIProvider):
             raise ValueError("Не задан GEMINI_API_KEY.")
         self.model = model
         self._client = genai.Client(api_key=api_key)
+
+    def plan_course_import(
+        self,
+        course_title: str,
+        course_description: str,
+        existing_modules: list[dict[str, str]],
+        sections: list[ImportedSection],
+    ) -> CourseImportPlan:
+        system_text, user_text = build_course_import_prompt(
+            course_title,
+            course_description,
+            existing_modules,
+            sections,
+        )
+        return self._parse(CourseImportPlan, system_text, user_text)
 
     def _parse(self, schema: type[Any], system_text: str, user_text: str) -> Any:
         response = call_with_transient_retry(

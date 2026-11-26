@@ -54,6 +54,22 @@ Important Streamlit secrets:
 
 The old Google Sheet is read-only during migration and remains a rollback copy.
 
+## Importing course materials
+
+Open **Курсы → Добавить или импортировать материалы**. Materials can be added
+to the selected module or uploaded for the whole course, in which case AI
+suggests a module structure before anything is saved.
+
+The importer accepts pasted text and multiple `.txt`, `.md`, `.pdf`, `.docx`,
+`.srt`, `.vtt`, `.ipynb`, `.py`, `.sql`, `.yaml`, `.yml`, `.json`, `.toml`,
+`.csv`, and `.html` files. PDF files must contain a text layer; scanned pages
+require OCR before import. Each file is limited to 20 MB.
+
+Extracted text, proposed modules, and section assignments remain editable in a
+preview. Exact duplicate sources are skipped by default. A changed file with
+the same name can replace the previous imported version or be saved alongside
+it. Knowledge maps can be rebuilt automatically after the import.
+
 ## Tests
 
 ```bash

@@ -4,13 +4,16 @@ from typing import Any
 
 from learning_app.ai.base import AIProvider
 from learning_app.ai.prompts import (
+    build_course_import_prompt,
     build_grading_prompt,
     build_material_analysis_prompt,
     build_task_generation_prompt,
 )
 from learning_app.ai.retry import call_with_transient_retry
 from learning_app.domain import (
+    CourseImportPlan,
     GradingResult,
+    ImportedSection,
     KnowledgeProfile,
     MaterialAnalysis,
     TaskBatch,
@@ -29,6 +32,21 @@ class XAIProvider(AIProvider):
             raise RuntimeError("Установи пакет openai для работы с Grok API.") from exc
         self.model = model
         self._client = OpenAI(api_key=api_key, base_url="https://api.x.ai/v1")
+
+    def plan_course_import(
+        self,
+        course_title: str,
+        course_description: str,
+        existing_modules: list[dict[str, str]],
+        sections: list[ImportedSection],
+    ) -> CourseImportPlan:
+        system_text, user_text = build_course_import_prompt(
+            course_title,
+            course_description,
+            existing_modules,
+            sections,
+        )
+        return self._parse(CourseImportPlan, system_text, user_text)
 
     def _parse(
         self,

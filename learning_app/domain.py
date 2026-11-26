@@ -61,6 +61,39 @@ class MaterialAnalysis(BaseModel):
     warnings: list[str] = Field(default_factory=list, max_length=20)
 
 
+class ImportedSource(BaseModel):
+    source_id: str = Field(min_length=1, max_length=80)
+    original_name: str = Field(min_length=1, max_length=500)
+    title: str = Field(min_length=1, max_length=240)
+    source_type: str = Field(min_length=1, max_length=48)
+    content_hash: str = Field(min_length=64, max_length=64)
+    content: str = Field(min_length=1)
+    warnings: list[str] = Field(default_factory=list, max_length=50)
+
+
+class ImportedSection(BaseModel):
+    section_id: str = Field(min_length=1, max_length=120)
+    source_id: str = Field(min_length=1, max_length=80)
+    source_name: str = Field(min_length=1, max_length=500)
+    title: str = Field(min_length=1, max_length=240)
+    content: str = Field(min_length=1)
+    position: int = Field(ge=1)
+
+
+class CourseImportModuleDraft(BaseModel):
+    client_id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=240)
+    description: str = Field(default="", max_length=2000)
+    existing_module_id: str | None = Field(default=None, max_length=48)
+    section_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class CourseImportPlan(BaseModel):
+    summary: str = Field(default="", max_length=4000)
+    modules: list[CourseImportModuleDraft] = Field(min_length=1, max_length=50)
+    warnings: list[str] = Field(default_factory=list, max_length=30)
+
+
 class TaskDraft(BaseModel):
     format: TaskFormat
     difficulty: int = Field(ge=1, le=5)

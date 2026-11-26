@@ -4,7 +4,9 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from learning_app.domain import (
+    CourseImportPlan,
     GradingResult,
+    ImportedSection,
     KnowledgeProfile,
     MaterialAnalysis,
     TaskBatch,
@@ -14,6 +16,16 @@ from learning_app.domain import (
 class AIProvider(ABC):
     name: str
     model: str
+
+    @abstractmethod
+    def plan_course_import(
+        self,
+        course_title: str,
+        course_description: str,
+        existing_modules: list[dict[str, str]],
+        sections: list[ImportedSection],
+    ) -> CourseImportPlan:
+        raise NotImplementedError
 
     @abstractmethod
     def analyze_material(

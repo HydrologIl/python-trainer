@@ -6,9 +6,12 @@ from zoneinfo import ZoneInfo
 
 from learning_app.ai.base import AIProvider
 from learning_app.domain import (
+    CourseImportModuleDraft,
+    CourseImportPlan,
     GradingResult,
     KnowledgeKind,
     KnowledgeProfile,
+    ImportedSection,
     SessionKind,
     TaskDraft,
 )
@@ -30,6 +33,96 @@ class LearningService:
         self.repository = repository
         self.ai_provider = ai_provider
         self.timezone_name = timezone_name
+
+    def plan_course_import(
+        self,
+        course_id: str,
+        sections: list[ImportedSection],
+    ) -> CourseImportPlan:
+        course = self.repository.get_course(course_id)
+        if course is None:
+            raise ValueError("Курс не найден.")
+        if not sections:
+            raise ValueError("Не найдено разделов для импорта.")
+        existing_modules = self.repository.list_modules(course_id)
+        plan = self.ai_provider.plan_course_import(
+            course_title=course.title,
+            course_description=course.description,
+            existing_modules=[
+                {
+                    "id": module.id,
+                    "title": module.title,
+                    "description": module.description,
+                }
+                for module in existing_modules
+            ],
+            sections=sections,
+        )
+        return self._normalize_course_import_plan(
+            plan,
+            sections,
+            {module.id for module in existing_modules},
+        )
+
+    @staticmethod
+    def _normalize_course_import_plan(
+        plan: CourseImportPlan,
+        sections: list[ImportedSection],
+        existing_module_ids: set[str],
+    ) -> CourseImportPlan:
+        known_sections = {section.section_id for section in sections}
+        assigned: set[str] = set()
+        modules: list[CourseImportModuleDraft] = []
+        used_client_ids: set[str] = set()
+        for index, module in enumerate(plan.modules, start=1):
+            section_ids = [
+                section_id
+                for section_id in module.section_ids
+                if section_id in known_sections and section_id not in assigned
+            ]
+            if not section_ids:
+                continue
+            assigned.update(section_ids)
+            base_client_id = module.client_id.strip() or f"module_{index}"
+            client_id = base_client_id
+            suffix = 2
+            while client_id in used_client_ids:
+                client_id = f"{base_client_id}_{suffix}"
+                suffix += 1
+            used_client_ids.add(client_id)
+            modules.append(
+                module.model_copy(
+                    update={
+                        "client_id": client_id,
+                        "existing_module_id": (
+                            module.existing_module_id
+                            if module.existing_module_id in existing_module_ids
+                            else None
+                        ),
+                        "section_ids": section_ids,
+                    }
+                )
+            )
+
+        missing = [
+            section.section_id
+            for section in sections
+            if section.section_id not in assigned
+        ]
+        if missing:
+            modules.append(
+                CourseImportModuleDraft(
+                    client_id="additional_materials",
+                    title="Дополнительные материалы",
+                    description="Разделы, для которых не удалось определить отдельный модуль.",
+                    section_ids=missing,
+                )
+            )
+        return CourseImportPlan(
+            summary=plan.summary,
+            modules=modules,
+            warnings=plan.warnings,
+        )
 
     def analyze_module(self, module_id: str):
         module = self.repository.get_module(module_id)

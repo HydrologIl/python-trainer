@@ -25,7 +25,13 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-from learning_app.domain import KnowledgeItemDraft, TaskDraft
+from learning_app.domain import (
+    CourseImportModuleDraft,
+    ImportedSection,
+    ImportedSource,
+    KnowledgeItemDraft,
+    TaskDraft,
+)
 from learning_app.scheduling import recovery_slot, regular_review_slots
 
 
@@ -53,6 +59,15 @@ class ProfilePreference:
     profile_key: str
     config: dict[str, Any]
     source: str
+
+
+@dataclass(frozen=True)
+class CourseImportResult:
+    created_modules: int
+    created_materials: int
+    skipped_sections: int
+    replaced_sources: int
+    affected_module_ids: tuple[str, ...]
 
 
 class Base(DeclarativeBase):
@@ -111,6 +126,46 @@ class Material(Base):
     legacy_id: Mapped[Optional[str]] = mapped_column(String(240), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class SourceDocument(Base):
+    __tablename__ = "source_documents"
+    __table_args__ = (
+        UniqueConstraint("course_id", "content_hash", name="uq_source_course_hash"),
+    )
+
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id"), index=True)
+    original_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    supersedes_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("source_documents.id")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class MaterialSourceLink(Base):
+    __tablename__ = "material_source_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_document_id",
+            "section_key",
+            name="uq_source_document_section",
+        ),
+    )
+
+    material_id: Mapped[str] = mapped_column(
+        ForeignKey("materials.id"), primary_key=True
+    )
+    source_document_id: Mapped[str] = mapped_column(
+        ForeignKey("source_documents.id"), index=True
+    )
+    section_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    section_title: Mapped[str] = mapped_column(String(240), nullable=False)
 
 
 class KnowledgeItem(Base):
@@ -416,6 +471,244 @@ class LearningRepository:
     def get_module(self, module_id: str) -> Optional[Module]:
         with self._sessions() as session:
             return session.get(Module, module_id)
+
+    def get_source_import_status(
+        self,
+        course_id: str,
+        sources: list[ImportedSource],
+    ) -> dict[str, dict[str, Any]]:
+        if not sources:
+            return {}
+        hashes = [source.content_hash for source in sources]
+        names = [source.original_name for source in sources]
+        with self._sessions() as session:
+            rows = list(
+                session.scalars(
+                    select(SourceDocument).where(
+                        SourceDocument.course_id == course_id,
+                        (
+                            SourceDocument.content_hash.in_(hashes)
+                            | SourceDocument.original_name.in_(names)
+                        ),
+                    )
+                    .order_by(SourceDocument.created_at.desc())
+                )
+            )
+        result: dict[str, dict[str, Any]] = {}
+        for source in sources:
+            exact = next(
+                (row for row in rows if row.content_hash == source.content_hash),
+                None,
+            )
+            same_name = next(
+                (
+                    row
+                    for row in rows
+                    if row.original_name == source.original_name
+                    and row.content_hash != source.content_hash
+                    and row.status == "active"
+                ),
+                None,
+            )
+            result[source.source_id] = {
+                "exact_duplicate": exact is not None,
+                "same_name_changed": same_name is not None,
+                "existing_source_id": (exact or same_name).id if (exact or same_name) else None,
+                "existing_imported_at": (
+                    (exact or same_name).created_at.isoformat()
+                    if (exact or same_name)
+                    else ""
+                ),
+            }
+        return result
+
+    def commit_course_import(
+        self,
+        course_id: str,
+        sources: list[ImportedSource],
+        sections: list[ImportedSection],
+        modules: list[CourseImportModuleDraft],
+        source_actions: Optional[dict[str, str]] = None,
+    ) -> CourseImportResult:
+        if not sources or not sections or not modules:
+            raise ValueError("План импорта пуст.")
+        source_actions = source_actions or {}
+        source_by_id = {source.source_id: source for source in sources}
+        section_by_id = {section.section_id: section for section in sections}
+        if len(source_by_id) != len(sources) or len(section_by_id) != len(sections):
+            raise ValueError("В импорте обнаружены повторяющиеся идентификаторы.")
+        if any(section.source_id not in source_by_id for section in sections):
+            raise ValueError("Раздел ссылается на неизвестный исходный файл.")
+        if len({module.client_id for module in modules}) != len(modules):
+            raise ValueError("Идентификаторы модулей в плане должны быть уникальными.")
+
+        section_to_module: dict[str, str] = {}
+        for module in modules:
+            for section_id in module.section_ids:
+                if section_id not in section_by_id:
+                    raise ValueError(f"Неизвестный раздел импорта: {section_id}")
+                if section_id in section_to_module:
+                    raise ValueError(f"Раздел назначен дважды: {section_id}")
+                section_to_module[section_id] = module.client_id
+        if set(section_by_id) != set(section_to_module):
+            raise ValueError("Не все разделы распределены по модулям.")
+
+        created_modules = 0
+        created_materials = 0
+        skipped_sections = 0
+        replaced_sources = 0
+        affected_module_ids: set[str] = set()
+
+        with self.transaction() as session:
+            if session.get(Course, course_id) is None:
+                raise ValueError("Курс не найден.")
+
+            source_document_by_client_id: dict[str, SourceDocument] = {}
+            for source in sources:
+                action = source_actions.get(source.source_id, "add")
+                if action == "skip":
+                    continue
+                existing_exact = session.scalar(
+                    select(SourceDocument).where(
+                        SourceDocument.course_id == course_id,
+                        SourceDocument.content_hash == source.content_hash,
+                    )
+                )
+                if existing_exact is not None:
+                    source_document_by_client_id[source.source_id] = existing_exact
+                    continue
+
+                superseded: Optional[SourceDocument] = None
+                if action == "replace":
+                    superseded = session.scalar(
+                        select(SourceDocument)
+                        .where(
+                            SourceDocument.course_id == course_id,
+                            SourceDocument.original_name == source.original_name,
+                            SourceDocument.status == "active",
+                        )
+                        .order_by(SourceDocument.created_at.desc())
+                    )
+                    if superseded is not None:
+                        superseded.status = "superseded"
+                        old_material_ids = list(
+                            session.scalars(
+                                select(MaterialSourceLink.material_id).where(
+                                    MaterialSourceLink.source_document_id == superseded.id
+                                )
+                            )
+                        )
+                        if old_material_ids:
+                            for material in session.scalars(
+                                select(Material).where(Material.id.in_(old_material_ids))
+                            ):
+                                material.status = "inactive"
+                                material.updated_at = utc_now()
+                        replaced_sources += 1
+
+                document = SourceDocument(
+                    id=new_id("source"),
+                    course_id=course_id,
+                    original_name=source.original_name,
+                    title=source.title,
+                    source_type=source.source_type,
+                    content_hash=source.content_hash,
+                    content=source.content,
+                    supersedes_id=superseded.id if superseded else None,
+                )
+                session.add(document)
+                source_document_by_client_id[source.source_id] = document
+
+            session.flush()
+            pending_sections: list[ImportedSection] = []
+            for section in sections:
+                document = source_document_by_client_id.get(section.source_id)
+                if document is None:
+                    skipped_sections += 1
+                    continue
+                exists = session.scalar(
+                    select(MaterialSourceLink.material_id).where(
+                        MaterialSourceLink.source_document_id == document.id,
+                        MaterialSourceLink.section_key == section.section_id,
+                    )
+                )
+                if exists:
+                    skipped_sections += 1
+                    continue
+                pending_sections.append(section)
+
+            pending_section_ids = {section.section_id for section in pending_sections}
+            existing_modules = list(
+                session.scalars(
+                    select(Module)
+                    .where(Module.course_id == course_id)
+                    .order_by(Module.position)
+                )
+            )
+            modules_by_id = {module.id: module for module in existing_modules}
+            modules_by_title = {
+                module.title.strip().casefold(): module for module in existing_modules
+            }
+            maximum_position = max(
+                (module.position for module in existing_modules),
+                default=0,
+            )
+            module_id_by_client_id: dict[str, str] = {}
+            for draft in modules:
+                if not pending_section_ids.intersection(draft.section_ids):
+                    continue
+                module = (
+                    modules_by_id.get(draft.existing_module_id)
+                    if draft.existing_module_id
+                    else None
+                )
+                if module is None:
+                    module = modules_by_title.get(draft.title.strip().casefold())
+                if module is None:
+                    maximum_position += 1
+                    module = Module(
+                        id=new_id("module"),
+                        course_id=course_id,
+                        position=maximum_position,
+                        title=draft.title.strip(),
+                        description=draft.description.strip(),
+                        scope_text=draft.description.strip(),
+                    )
+                    session.add(module)
+                    modules_by_id[module.id] = module
+                    modules_by_title[module.title.casefold()] = module
+                    created_modules += 1
+                module_id_by_client_id[draft.client_id] = module.id
+
+            for section in pending_sections:
+                document = source_document_by_client_id[section.source_id]
+                client_id = section_to_module[section.section_id]
+                module_id = module_id_by_client_id[client_id]
+                material = Material(
+                    id=new_id("material"),
+                    module_id=module_id,
+                    title=section.title,
+                    content=section.content,
+                )
+                session.add(material)
+                session.add(
+                    MaterialSourceLink(
+                        material_id=material.id,
+                        source_document_id=document.id,
+                        section_key=section.section_id,
+                        section_title=section.title,
+                    )
+                )
+                created_materials += 1
+                affected_module_ids.add(module_id)
+
+        return CourseImportResult(
+            created_modules=created_modules,
+            created_materials=created_materials,
+            skipped_sections=skipped_sections,
+            replaced_sources=replaced_sources,
+            affected_module_ids=tuple(sorted(affected_module_ids)),
+        )
 
     def add_material(
         self,

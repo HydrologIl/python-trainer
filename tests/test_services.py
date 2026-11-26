@@ -9,7 +9,10 @@ from sqlalchemy.pool import StaticPool
 
 from learning_app.ai.base import AIProvider
 from learning_app.domain import (
+    CourseImportModuleDraft,
+    CourseImportPlan,
     GradingResult,
+    ImportedSection,
     KnowledgeItemDraft,
     KnowledgeKind,
     MaterialAnalysis,
@@ -25,6 +28,24 @@ from learning_app.services import LearningService
 class FakeProvider(AIProvider):
     name = "fake"
     model = "fake-1"
+
+    def plan_course_import(
+        self,
+        course_title,
+        course_description,
+        existing_modules,
+        sections,
+    ):
+        return CourseImportPlan(
+            summary="Предложенная структура",
+            modules=[
+                CourseImportModuleDraft(
+                    client_id="imported_module",
+                    title="Импортированный модуль",
+                    section_ids=[section.section_id for section in sections],
+                )
+            ],
+        )
 
     def analyze_material(self, module_title, module_scope, materials):
         return MaterialAnalysis(
@@ -239,6 +260,43 @@ class LearningServiceTests(unittest.TestCase):
         ]
         self.assertEqual(len(recovery), 1)
         self.assertEqual(recovery[0].task_count, 15)
+
+    def test_import_plan_repairs_duplicate_unknown_and_missing_sections(self) -> None:
+        sections = [
+            ImportedSection(
+                section_id=f"section_{index}",
+                source_id="source_1",
+                source_name="notes.md",
+                title=f"Раздел {index}",
+                content=f"Текст {index}",
+                position=index,
+            )
+            for index in (1, 2)
+        ]
+        plan = CourseImportPlan(
+            modules=[
+                CourseImportModuleDraft(
+                    client_id="first",
+                    title="Первый",
+                    section_ids=["section_1", "unknown"],
+                ),
+                CourseImportModuleDraft(
+                    client_id="second",
+                    title="Второй",
+                    section_ids=["section_1"],
+                ),
+            ]
+        )
+
+        normalized = self.service._normalize_course_import_plan(plan, sections, set())
+
+        assigned = [
+            section_id
+            for module in normalized.modules
+            for section_id in module.section_ids
+        ]
+        self.assertEqual(assigned, ["section_1", "section_2"])
+        self.assertEqual(normalized.modules[-1].title, "Дополнительные материалы")
 
     def test_error_in_recovery_does_not_schedule_another_recovery(self) -> None:
         self.service.analyze_module(self.module.id)

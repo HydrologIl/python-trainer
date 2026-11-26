@@ -23,6 +23,8 @@ Core entities:
 - `courses`
 - `modules`
 - `materials`
+- `source_documents` and `material_source_links` (import provenance, hashes,
+  source versions, and duplicate protection)
 - `knowledge_items` (`theory` or `skill`, with source excerpt)
 - `sessions` (`regular` or `recovery`)
 - `tasks`
@@ -39,6 +41,7 @@ columns.
 
 `AIProvider` exposes structured operations:
 
+- propose a course/module structure for imported material sections;
 - analyze module material;
 - generate a session plan and tasks;
 - grade an open or practical response.
@@ -59,6 +62,19 @@ turns it into an exact integer task plan. Generic profiles constrain the three
 groups (creation, analysis, theory); the coding profile constrains exact formats.
 The validator keeps conforming unique tasks and asks the provider only for the
 missing group or format counts.
+
+## Material import
+
+File extraction is deterministic and happens before any model call. The
+importer normalizes text, preserves headings and code blocks, and splits long
+documents into bounded sections with stable IDs. The AI returns only a mapping
+from those IDs to proposed modules; it never rewrites the imported source.
+
+The user can edit extracted text, module names, existing-module targets, and
+section assignments before committing. Course sources are deduplicated by a
+SHA-256 hash. Replacing a changed source deactivates the previous imported
+materials while preserving historical source rows. Module, source, material,
+and provenance records are committed in one transaction.
 
 ## Reliability
 

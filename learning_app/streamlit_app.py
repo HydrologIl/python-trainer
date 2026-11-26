@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from learning_app.ai import create_ai_provider
+from learning_app.material_import_ui import render_material_import
 from learning_app.repository import LearningRepository, ReviewAssignment, Task
 from learning_app.services import LearningService
 from learning_app.training_profiles import (
@@ -349,6 +350,12 @@ def render_courses(
 
     modules = repository.list_modules(course.id)
     if not modules:
+        render_material_import(
+            repository,
+            course,
+            None,
+            lambda: _service(database_url, provider_name, provider_model),
+        )
         st.info("В курсе пока нет модулей.")
         return
 
@@ -356,6 +363,12 @@ def render_courses(
         "Модуль",
         modules,
         format_func=lambda item: f"{item.position}. {item.title}",
+    )
+    render_material_import(
+        repository,
+        course,
+        module,
+        lambda: _service(database_url, provider_name, provider_model),
     )
     st.caption(
         f"Статус: {module.status} · дата изучения: "
