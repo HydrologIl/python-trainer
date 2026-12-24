@@ -20,7 +20,7 @@ from learning_app.repository import (
     new_id,
     utc_now,
 )
-from learning_app.scheduling import regular_review_slots
+from learning_app.scheduling import regular_review_slots, regular_task_count
 
 
 @dataclass
@@ -271,7 +271,7 @@ class LegacyMigrator:
                                     kind="regular",
                                     scheduled_date=slot.scheduled_date,
                                     repetition_day=slot.repetition_day,
-                                    task_count=40,
+                                    task_count=regular_task_count(slot.repetition_day),
                                     idempotency_key=key,
                                 )
                             )

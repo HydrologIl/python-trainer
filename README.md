@@ -54,6 +54,14 @@ Important Streamlit secrets:
 
 The old Google Sheet is read-only during migration and remains a rollback copy.
 
+## Review schedule
+
+Regular review sessions taper as the material becomes more familiar: 40 tasks
+on day 1, 35 on day 3, 30 on day 7, 25 on day 14, 20 on day 30, and 15 on day
+60. On startup, pending assignments from an older schedule are updated and a
+missing day-60 assignment is added. Started and completed sessions are never
+resized. Recovery sessions remain separate and use 15–20 tasks.
+
 ## Importing course materials
 
 Open **Курсы → Добавить или импортировать материалы**. Materials can be added

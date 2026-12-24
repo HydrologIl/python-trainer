@@ -5,7 +5,15 @@ from datetime import date, timedelta
 from typing import Iterable, Optional
 
 
-REGULAR_REVIEW_DAYS = (1, 3, 7, 14, 30)
+REGULAR_REVIEW_TASK_COUNTS = {
+    1: 40,
+    3: 35,
+    7: 30,
+    14: 25,
+    30: 20,
+    60: 15,
+}
+REGULAR_REVIEW_DAYS = tuple(REGULAR_REVIEW_TASK_COUNTS)
 
 
 @dataclass(frozen=True)
@@ -30,6 +38,13 @@ def regular_review_slots(learned_date: date) -> list[ReviewSlot]:
         )
         for day in REGULAR_REVIEW_DAYS
     ]
+
+
+def regular_task_count(repetition_day: Optional[int]) -> int:
+    """Return the tapered session size for a regular review day."""
+    if repetition_day not in REGULAR_REVIEW_TASK_COUNTS:
+        raise ValueError(f"Неизвестный день регулярного повторения: {repetition_day}")
+    return REGULAR_REVIEW_TASK_COUNTS[repetition_day]
 
 
 def due_regular_slots(

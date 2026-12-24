@@ -3,11 +3,11 @@ from __future__ import annotations
 import unittest
 from datetime import date, datetime
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.pool import StaticPool
 
 from learning_app.domain import KnowledgeItemDraft, KnowledgeKind, TaskDraft, TaskFormat
-from learning_app.repository import LearningRepository
+from learning_app.repository import LearningRepository, ReviewAssignment
 
 
 class RepositoryTests(unittest.TestCase):
@@ -23,18 +23,54 @@ class RepositoryTests(unittest.TestCase):
         self.course = self.repository.create_course("Python")
         self.module = self.repository.add_module(self.course.id, "Функции")
 
-    def test_mark_studied_creates_five_idempotent_assignments(self) -> None:
+    def test_mark_studied_creates_six_tapered_idempotent_assignments(self) -> None:
         self.repository.mark_module_studied(self.module.id, date(2026, 10, 1))
         self.repository.mark_module_studied(self.module.id, date(2026, 10, 1))
-        due = self.repository.list_due_assignments(date(2026, 11, 1))
-        self.assertEqual(len(due), 5)
-        self.assertTrue(all(item.task_count == 40 for item in due))
-
+        due = self.repository.list_due_assignments(date(2026, 12, 1))
+        self.assertEqual(len(due), 6)
+        self.assertEqual(
+            [(item.repetition_day, item.task_count) for item in due],
+            [(1, 40), (3, 35), (7, 30), (14, 25), (30, 20), (60, 15)],
+        )
         due_with_modules = self.repository.list_due_assignments_with_modules(
             date(2026, 11, 1)
         )
         self.assertEqual(len(due_with_modules), 5)
         self.assertTrue(all(title == "Функции" for _, title in due_with_modules))
+
+    def test_schedule_sync_updates_only_pending_and_adds_day_60(self) -> None:
+        self.repository.mark_module_studied(self.module.id, date(2026, 10, 1))
+        with self.repository.transaction() as session:
+            day_3 = session.scalar(
+                select(ReviewAssignment).where(
+                    ReviewAssignment.module_id == self.module.id,
+                    ReviewAssignment.repetition_day == 3,
+                )
+            )
+            day_7 = session.scalar(
+                select(ReviewAssignment).where(
+                    ReviewAssignment.module_id == self.module.id,
+                    ReviewAssignment.repetition_day == 7,
+                )
+            )
+            day_60 = session.scalar(
+                select(ReviewAssignment).where(
+                    ReviewAssignment.module_id == self.module.id,
+                    ReviewAssignment.repetition_day == 60,
+                )
+            )
+            day_3.task_count = 40
+            day_3.status = "in_progress"
+            day_7.task_count = 40
+            session.delete(day_60)
+
+        self.repository.synchronize_regular_review_schedule()
+
+        due = self.repository.list_due_assignments(date(2026, 12, 1))
+        counts = {item.repetition_day: item.task_count for item in due}
+        self.assertEqual(counts[3], 40)
+        self.assertEqual(counts[7], 30)
+        self.assertEqual(counts[60], 15)
 
     def test_training_profile_precedence_and_inheritance(self) -> None:
         resolved = self.repository.resolve_training_profile(self.module.id)
@@ -73,10 +109,10 @@ class RepositoryTests(unittest.TestCase):
         self.repository.mark_module_studied(self.module.id, date(2026, 10, 1))
         self.repository.mark_module_studied(self.module.id, date(2026, 10, 10))
 
-        due = self.repository.list_due_assignments(date(2026, 11, 15))
-        self.assertEqual(len(due), 5)
+        due = self.repository.list_due_assignments(date(2026, 12, 10))
+        self.assertEqual(len(due), 6)
         self.assertEqual(due[0].scheduled_date, date(2026, 10, 11))
-        self.assertEqual(due[-1].scheduled_date, date(2026, 11, 9))
+        self.assertEqual(due[-1].scheduled_date, date(2026, 12, 9))
 
     def test_editing_material_and_reanalysis_deactivates_stale_knowledge(self) -> None:
         material = self.repository.add_material(

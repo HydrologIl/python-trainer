@@ -32,7 +32,11 @@ from learning_app.domain import (
     KnowledgeItemDraft,
     TaskDraft,
 )
-from learning_app.scheduling import recovery_slot, regular_review_slots
+from learning_app.scheduling import (
+    recovery_slot,
+    regular_review_slots,
+    regular_task_count,
+)
 
 
 def new_id(prefix: str) -> str:
@@ -308,6 +312,37 @@ class LearningRepository:
 
     def create_schema(self) -> None:
         Base.metadata.create_all(self.engine)
+        self.synchronize_regular_review_schedule()
+
+    def synchronize_regular_review_schedule(self) -> None:
+        """Backfill the current schedule without changing started review sessions."""
+        with self.transaction() as session:
+            modules = list(
+                session.scalars(select(Module).where(Module.learned_date.is_not(None)))
+            )
+            for module in modules:
+                for slot in regular_review_slots(module.learned_date):
+                    key = f"{module.id}:{slot.idempotency_suffix}"
+                    assignment = session.scalar(
+                        select(ReviewAssignment).where(
+                            ReviewAssignment.idempotency_key == key
+                        )
+                    )
+                    task_count = regular_task_count(slot.repetition_day)
+                    if assignment is None:
+                        session.add(
+                            ReviewAssignment(
+                                id=new_id("assignment"),
+                                module_id=module.id,
+                                kind=slot.kind,
+                                scheduled_date=slot.scheduled_date,
+                                repetition_day=slot.repetition_day,
+                                task_count=task_count,
+                                idempotency_key=key,
+                            )
+                        )
+                    elif assignment.kind == "regular" and assignment.status == "pending":
+                        assignment.task_count = task_count
 
     @contextmanager
     def transaction(self) -> Iterator[Session]:
@@ -840,7 +875,7 @@ class LearningRepository:
                         kind=slot.kind,
                         scheduled_date=slot.scheduled_date,
                         repetition_day=slot.repetition_day,
-                        task_count=40,
+                        task_count=regular_task_count(slot.repetition_day),
                         idempotency_key=key,
                     )
                 )

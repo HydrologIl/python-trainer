@@ -13,6 +13,7 @@ from learning_app.scheduling import (
     recovery_slot,
     recovery_task_count,
     regular_review_slots,
+    regular_task_count,
 )
 from learning_app.validation import validate_task_batch
 
@@ -22,7 +23,20 @@ class SchedulingTests(unittest.TestCase):
         slots = regular_review_slots(date(2026, 10, 1))
         self.assertEqual(
             [slot.scheduled_date.isoformat() for slot in slots],
-            ["2026-10-02", "2026-10-04", "2026-10-08", "2026-10-15", "2026-10-31"],
+            [
+                "2026-10-02",
+                "2026-10-04",
+                "2026-10-08",
+                "2026-10-15",
+                "2026-10-31",
+                "2026-11-30",
+            ],
+        )
+
+    def test_regular_review_task_counts_taper_over_time(self) -> None:
+        self.assertEqual(
+            [regular_task_count(day) for day in (1, 3, 7, 14, 30, 60)],
+            [40, 35, 30, 25, 20, 15],
         )
 
     def test_due_reviews_keep_overdue_items(self) -> None:
